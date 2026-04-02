@@ -10,17 +10,18 @@ import (
 
 // App은 BubbleTea 루트 모델로, 전체 앱 상태를 관리한다
 type App struct {
-	config     *config.Config
-	profile    *config.Profile
-	client     *odoo.OdooClient
-	width      int
-	height     int
-	ready      bool
-	err        error
-	screen     Screen
-	model      string
-	loading    bool
-	recordList *RecordListScreen
+	config      *config.Config
+	profile     *config.Profile
+	client      *odoo.OdooClient
+	width       int
+	height      int
+	ready       bool
+	err         error
+	screen      Screen
+	model       string
+	loading     bool
+	recordList  *RecordListScreen
+	modelPicker *ModelPickerScreen // 모델 선택 화면
 }
 
 // NewApp은 새 앱 인스턴스를 생성한다
@@ -41,6 +42,7 @@ func NewApp(cfg *config.Config, profile *config.Profile, client *odoo.OdooClient
 	}
 	app.model = initialModel
 	app.recordList = NewRecordListScreen(client, cfg, initialModel)
+	app.modelPicker = NewModelPickerScreen() // 모델 선택 화면 초기화
 
 	return app
 }
@@ -63,6 +65,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.recordList != nil {
 			a.recordList.SetSize(a.width, contentHeight)
 		}
+		if a.modelPicker != nil {
+			a.modelPicker.SetSize(a.width, contentHeight)
+		}
 		return a, nil
 
 	case tea.KeyMsg:
@@ -70,9 +75,21 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+c":
 			return a, tea.Quit
 		case "q":
-			// 리스트 화면에서만 q로 종료 허용
-			if a.screen == ScreenRecordList {
+			// 리스트 화면 또는 모델 선택 화면에서 q로 종료 허용
+			if a.screen == ScreenRecordList || a.screen == ScreenModelPicker {
 				return a, tea.Quit
+			}
+		case "m":
+			// 모델 선택 화면으로 전환 (레코드 리스트 화면에서만)
+			if a.screen == ScreenRecordList {
+				a.screen = ScreenModelPicker
+				return a, nil
+			}
+		case "esc":
+			// 모델 선택 화면에서 뒤로가기
+			if a.screen == ScreenModelPicker {
+				a.screen = ScreenRecordList
+				return a, nil
 			}
 		}
 
@@ -82,8 +99,16 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case SwitchScreenMsg:
+		// 모델이 변경된 경우 새 RecordListScreen 생성
 		a.screen = msg.Screen
-		a.model = msg.Model
+		if msg.Model != "" && msg.Model != a.model {
+			a.model = msg.Model
+			a.recordList = NewRecordListScreen(a.client, a.config, msg.Model)
+			if a.ready {
+				a.recordList.SetSize(a.width, a.height-4)
+			}
+			return a, a.recordList.Init()
+		}
 		return a, nil
 	}
 
@@ -93,6 +118,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ScreenRecordList:
 		if a.recordList != nil {
 			cmd = a.recordList.Update(msg)
+		}
+	case ScreenModelPicker:
+		if a.modelPicker != nil {
+			cmd = a.modelPicker.Update(msg)
 		}
 	}
 
@@ -115,6 +144,10 @@ func (a *App) View() string {
 		if a.recordList != nil {
 			content = a.recordList.View()
 		}
+	case ScreenModelPicker:
+		if a.modelPicker != nil {
+			content = a.modelPicker.View()
+		}
 	default:
 		content = "화면 준비 중..."
 	}
@@ -125,8 +158,14 @@ func (a *App) View() string {
 		content = lipgloss.JoinVertical(lipgloss.Left, errBanner, content)
 	}
 
-	// 푸터 렌더링
-	footer := RenderFooter(a.width, ListFooterItems())
+	// 화면별 푸터 렌더링
+	var footer string
+	switch a.screen {
+	case ScreenModelPicker:
+		footer = RenderFooter(a.width, []FooterItem{{"enter", "선택"}, {"/", "필터"}, {"esc", "뒤로"}, {"q", "종료"}})
+	default:
+		footer = RenderFooter(a.width, ListFooterItems())
+	}
 
 	return lipgloss.JoinVertical(lipgloss.Left, header, content, footer)
 }

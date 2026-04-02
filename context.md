@@ -78,13 +78,26 @@ Odoo Terminal UI - 터미널에서 Odoo를 조작하는 TUI 도구
   - 자동 컬럼 너비 계산, 헤더 및 구분선
 - 빌드 및 query --help 검증 완료
 
+### Task 9 + Task 10: TUI 앱 셸 + 레코드 리스트 화면 ✓
+- `internal/tui/styles.go` - Lipgloss 색상/스타일 팔레트
+- `internal/tui/keys.go` - 전역 키 바인딩 (KeyMap)
+- `internal/tui/messages.go` - tea.Msg 타입 (SwitchScreenMsg, RecordsLoadedMsg, ErrorMsg)
+- `internal/tui/header.go` - RenderHeader: 프로필/버전/유저/모델 표시
+- `internal/tui/footer.go` - RenderFooter: 키 힌트, ListFooterItems/DetailFooterItems
+- `internal/tui/record_list.go` - RecordListScreen: 스피너+테이블+인라인검색+페이지네이션
+- `internal/tui/app.go` - App (tea.Model): 화면 라우팅, 에러 배너, 크기 조절
+- `cmd/tui.go` - tui 서브커맨드 + rootCmd 기본 실행 연결
+- 빌드 및 전체 테스트 통과
+
 ## 다음 작업
-- Task 9: 기본 TUI 앱 셸
-- Task 10: 레코드 리스트 화면
+- Phase 2: 모델 선택, 필터, 레코드 상세, CRUD 등
 
 ## 주요 의존성
 - github.com/spf13/cobra v1.10.2 - CLI 프레임워크
 - gopkg.in/yaml.v3 v3.0.1 - YAML 파싱
+- github.com/charmbracelet/bubbletea v1.3.10 - TUI 프레임워크
+- github.com/charmbracelet/bubbles v1.0.0 - TUI 컴포넌트 (table, spinner, textinput)
+- github.com/charmbracelet/lipgloss v1.1.0 - 스타일링
 
 ## 주의사항
 - 모든 주석은 한글로 작성
