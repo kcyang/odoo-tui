@@ -134,6 +134,11 @@ func (m *ModelPickerScreen) SetSize(width, height int) {
 	m.list.SetSize(width-4, height-1)
 }
 
+// isListBusy는 list 컴포넌트가 필터링 중인지 반환한다.
+func (m *ModelPickerScreen) isListBusy() bool {
+	return m.list.FilterState() == list.Filtering
+}
+
 func (m *ModelPickerScreen) Init() tea.Cmd {
 	return nil
 }
@@ -172,4 +177,3 @@ func (m *ModelPickerScreen) View() string {
 
 	return frame.Render(content)
 }
-

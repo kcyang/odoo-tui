@@ -8,6 +8,7 @@ import (
 	"odoo-tui/internal/config"
 	"odoo-tui/internal/odoo"
 
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )
@@ -41,9 +42,10 @@ type App struct {
 	modelPicker   *ModelPickerScreen  // 모델 선택 화면
 	recordDetail  *RecordDetailScreen // 레코드 상세 화면
 	// recordEdit *RecordEditScreen  // TODO: 편집/생성 기능 추가 시 활성화
-	profileSwitch profileSwitch // 프로필 전환 오버레이 상태
-	fieldPicker   fieldPicker   // 필드 선택 팝업 상태
-	fieldPrefs    *FieldPrefs   // 모델별 필드 선택 저장
+	profileSwitch profileSwitch    // 프로필 전환 오버레이 상태
+	fieldPicker   fieldPicker      // 필드 선택 팝업 상태
+	fieldPrefs    *FieldPrefs      // 모델별 필드 선택 저장
+	modelSearch   modelSearchOverlay // 모델 검색 오버레이 상태
 }
 
 // NewApp은 새 앱 인스턴스를 생성한다
@@ -97,6 +99,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.KeyMsg:
+		// 모델 검색 오버레이
+		if a.modelSearch.active {
+			return a.handleModelSearch(msg)
+		}
 		// 프로필 전환 오버레이
 		if a.profileSwitch.active {
 			return a.handleProfileSwitch(msg)
@@ -104,6 +110,16 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// 필드 선택 팝업
 		if a.fieldPicker.active {
 			return a.handleFieldPicker(msg)
+		}
+		// 텍스트 입력 모드 활성화 시 글로벌 단축키 무시 (입력에 집중)
+		if a.screen == ScreenRecordList && a.recordList != nil && a.recordList.searching {
+			cmd := a.recordList.Update(msg)
+			return a, cmd
+		}
+		// 모델 선택 화면: list 필터링 중이면 글로벌 단축키 무시
+		if a.screen == ScreenModelPicker && a.modelPicker != nil && a.modelPicker.isListBusy() {
+			cmd := a.modelPicker.Update(msg)
+			return a, cmd
 		}
 		switch msg.String() {
 		case "ctrl+c":
@@ -127,6 +143,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				a.screen = ScreenModelPicker
 				return a, nil
 			}
+		case ":":
+			// 모델 검색 오버레이 열기 (레코드 리스트 또는 모델 선택 화면에서)
+			if a.screen == ScreenRecordList || a.screen == ScreenModelPicker {
+				a.modelSearch = initModelSearch()
+				return a, textinput.Blink
+			}
 		case "f":
 			// 필드 선택 팝업 열기 (레코드 리스트 화면에서만)
 			if a.screen == ScreenRecordList {
@@ -142,6 +164,19 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return a, nil
 			}
 		}
+
+	case modelSearchResultMsg:
+		// 모델 검색 결과 수신
+		if msg.err != nil {
+			a.modelSearch.state = msResult
+			a.modelSearch.err = msg.err.Error()
+		} else {
+			a.modelSearch.state = msResult
+			a.modelSearch.results = msg.results
+			a.modelSearch.cursor = 0
+			a.modelSearch.input.Blur()
+		}
+		return a, nil
 
 	case ErrorMsg:
 		a.err = msg.Err
@@ -259,11 +294,12 @@ func (a *App) View() string {
 		content = lipgloss.JoinVertical(lipgloss.Left, errBanner, content)
 	}
 
-	// 오버레이 (프로필 전환 또는 필드 선택)
-	if a.profileSwitch.active {
+	// 오버레이 (프로필 전환, 필드 선택, 모델 검색)
+	if a.modelSearch.active {
+		content = a.renderModelSearchOverlay()
+	} else if a.profileSwitch.active {
 		content = a.renderProfileOverlay()
-	}
-	if a.fieldPicker.active {
+	} else if a.fieldPicker.active {
 		content = a.fieldPicker.render(a.width, a.height-4)
 	}
 
@@ -271,7 +307,7 @@ func (a *App) View() string {
 	var footer string
 	switch a.screen {
 	case ScreenModelPicker:
-		footer = RenderFooter(a.width, []FooterItem{{"enter", "선택"}, {"/", "필터"}, {"esc", "뒤로"}, {"q", "종료"}})
+		footer = RenderFooter(a.width, []FooterItem{{"enter", "선택"}, {"/", "필터"}, {":", "직접입력"}, {"esc", "뒤로"}, {"q", "종료"}})
 	case ScreenRecordDetail:
 		footer = RenderFooter(a.width, DetailFooterItems())
 	default:

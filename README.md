@@ -15,6 +15,7 @@ A terminal UI tool for browsing Odoo data directly from the command line.
 ### 주요 기능
 
 - **대화형 TUI 모드** - 모델 선택, 레코드 리스트, 상세 보기
+- **모델 검색** - `:`로 서버의 모든 모델을 ilike 검색하여 선택
 - **원샷 쿼리 모드** - `table` / `json` / `csv` 형식으로 stdout 출력
 - **필드 선택기** - 보고 싶은 필드를 직접 선택하고 순서를 조정 (모델별 저장)
 - **가로 컬럼 스크롤** - 필드가 많아도 Tab 키로 좌우 스크롤
@@ -92,6 +93,7 @@ odoo-tui query --model sale.order --domain "[['state','=','sale']]" --output csv
 | 키 | 동작 |
 |---|---|
 | `m` | 모델 선택 |
+| `:` | 모델 검색 (서버에서 ilike 검색) |
 | `/` | 인라인 검색 |
 | `f` | 필드 선택기 |
 | `r` | 새로고침 |
@@ -148,7 +150,8 @@ odoo-tui/
 │   │   ├── app.go               # BubbleTea 루트 모델
 │   │   ├── record_list.go       # 레코드 리스트 (가로 스크롤)
 │   │   ├── record_detail.go     # 레코드 상세 (드릴다운)
-│   │   ├── model_picker.go      # 모델 선택
+│   │   ├── model_picker.go      # 모델 선택 (주요 모델 목록)
+│   │   ├── model_search.go      # 모델 검색 오버레이 (서버 조회)
 │   │   ├── field_picker.go      # 필드 선택 팝업
 │   │   ├── field_prefs.go       # 필드 선택 저장
 │   │   ├── styles.go            # 색상/스타일 정의
@@ -186,6 +189,7 @@ MIT
 ### Features
 
 - **Interactive TUI mode** - Model picker, record list, detail view
+- **Model search** - Search all server models by name with `:` (ilike query)
 - **One-shot query mode** - Output as `table` / `json` / `csv` to stdout
 - **Field selector** - Pick and reorder visible fields per model (persisted)
 - **Horizontal column scroll** - Tab through columns when fields overflow
@@ -263,6 +267,7 @@ odoo-tui query --model sale.order --domain "[['state','=','sale']]" --output csv
 | Key | Action |
 |-----|--------|
 | `m` | Model picker |
+| `:` | Model search (ilike query on server) |
 | `/` | Inline search |
 | `f` | Field selector |
 | `r` | Refresh |

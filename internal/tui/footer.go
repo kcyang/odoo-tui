@@ -62,7 +62,7 @@ func renderFooterGradientLine(width int) string {
 // ListFooterItems는 레코드 리스트 화면 푸터 항목을 반환한다
 func ListFooterItems() []FooterItem {
 	return []FooterItem{
-		{"m", "모델"}, {"/", "검색"}, {"f", "필드선택"},
+		{"m", "모델"}, {":", "모델검색"}, {"/", "검색"}, {"f", "필드선택"},
 		{"r", "새로고침"}, {"←→", "페이지"}, {"Tab", "컬럼스크롤"}, {"q", "종료"},
 	}
 }
