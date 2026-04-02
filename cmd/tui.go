@@ -46,6 +46,9 @@ func runTUI(cmd *cobra.Command, args []string) error {
 		initialModel = model
 	}
 
+	// 종료 시 HTTP 연결 정리 보장
+	defer client.Close()
+
 	// BubbleTea 앱 시작
 	app := tui.NewApp(appConfig, profile, client, initialModel)
 	p := tea.NewProgram(app, tea.WithAltScreen())

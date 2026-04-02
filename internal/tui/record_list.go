@@ -23,6 +23,7 @@ type RecordListScreen struct {
 	records   []map[string]interface{}
 	total     int
 	page      int
+	colOffset int // 가로 스크롤: 보이는 컬럼 시작 인덱스
 	loading   bool
 	err       error
 	table     table.Model
@@ -33,17 +34,28 @@ type RecordListScreen struct {
 	height    int
 }
 
-// NewRecordListScreen은 새 레코드 리스트 화면을 생성한다
+// NewRecordListScreenWithFields는 지정된 필드로 레코드 리스트 화면을 생성한다.
+func NewRecordListScreenWithFields(client *odoo.OdooClient, cfg *config.Config, model string, customFields []string) *RecordListScreen {
+	fields := customFields
+	if len(fields) == 0 {
+		fields = odoo.FieldsForModel(model)
+	}
+	return newRecordList(client, cfg, model, fields)
+}
+
+// NewRecordListScreen은 새 레코드 리스트 화면을 생성한다 (기본 필드 사용)
 func NewRecordListScreen(client *odoo.OdooClient, cfg *config.Config, model string) *RecordListScreen {
+	return newRecordList(client, cfg, model, odoo.FieldsForModel(model))
+}
+
+func newRecordList(client *odoo.OdooClient, cfg *config.Config, model string, fields []string) *RecordListScreen {
 	s := spinner.New()
-	s.Spinner = spinner.Dot
-	s.Style = lipgloss.NewStyle().Foreground(ColorPrimary)
+	s.Spinner = spinner.MiniDot
+	s.Style = lipgloss.NewStyle().Foreground(ColorAccent)
 
 	ti := textinput.New()
-	ti.Placeholder = "검색어 입력..."
+	ti.Placeholder = "검색어를 입력하세요..."
 	ti.CharLimit = 100
-
-	fields := odoo.FieldsForModel(model)
 
 	return &RecordListScreen{
 		client:  client,
@@ -56,19 +68,16 @@ func NewRecordListScreen(client *odoo.OdooClient, cfg *config.Config, model stri
 	}
 }
 
-// Init는 화면 초기화 커맨드를 반환한다
 func (r *RecordListScreen) Init() tea.Cmd {
 	return tea.Batch(r.spinner.Tick, r.loadRecords(nil, 0))
 }
 
-// SetSize는 화면 크기를 설정하고 테이블을 재구성한다
 func (r *RecordListScreen) SetSize(width, height int) {
 	r.width = width
 	r.height = height
 	r.rebuildTable()
 }
 
-// loadRecords는 Odoo에서 레코드를 비동기로 로드한다
 func (r *RecordListScreen) loadRecords(domain []interface{}, offset int) tea.Cmd {
 	return func() tea.Msg {
 		if domain == nil {
@@ -86,7 +95,59 @@ func (r *RecordListScreen) loadRecords(domain []interface{}, offset int) tea.Cmd
 	}
 }
 
-// Update는 메시지를 처리하고 상태를 업데이트한다
+// visibleColCount는 현재 터미널 너비에 맞는 표시 가능한 컬럼 수를 계산한다
+func (r *RecordListScreen) visibleColCount() int {
+	if r.width == 0 || len(r.fields) == 0 {
+		return len(r.fields)
+	}
+	idWidth := 7
+	available := r.width - idWidth - 6 // 여백 + 보더
+	minColWidth := 12
+	maxCols := available / minColWidth
+	if maxCols < 1 {
+		maxCols = 1
+	}
+	if maxCols > len(r.fields) {
+		maxCols = len(r.fields)
+	}
+	return maxCols
+}
+
+// visibleFields는 현재 가로 스크롤 오프셋에 맞는 보이는 필드 목록을 반환한다
+func (r *RecordListScreen) visibleFields() []string {
+	visCols := r.visibleColCount()
+	end := r.colOffset + visCols
+	if end > len(r.fields) {
+		end = len(r.fields)
+	}
+	return r.fields[r.colOffset:end]
+}
+
+// scrollRight는 가로 스크롤을 오른쪽으로 이동한다
+func (r *RecordListScreen) scrollRight() {
+	maxOffset := len(r.fields) - r.visibleColCount()
+	if maxOffset < 0 {
+		maxOffset = 0
+	}
+	if r.colOffset < maxOffset {
+		r.colOffset++
+		r.rebuildTable()
+	}
+}
+
+// scrollLeft는 가로 스크롤을 왼쪽으로 이동한다
+func (r *RecordListScreen) scrollLeft() {
+	if r.colOffset > 0 {
+		r.colOffset--
+		r.rebuildTable()
+	}
+}
+
+// canScrollH는 가로 스크롤이 가능한지(필드가 화면보다 많은지) 반환한다
+func (r *RecordListScreen) canScrollH() bool {
+	return len(r.fields) > r.visibleColCount()
+}
+
 func (r *RecordListScreen) Update(msg tea.Msg) tea.Cmd {
 	var cmds []tea.Cmd
 
@@ -116,34 +177,38 @@ func (r *RecordListScreen) Update(msg tea.Msg) tea.Cmd {
 		}
 		switch msg.String() {
 		case "/":
-			// 검색 모드 진입
 			r.searching = true
 			r.search.Focus()
 			return textinput.Blink
 		case "enter":
-			// 선택된 레코드 상세 화면으로 이동
 			if row := r.table.SelectedRow(); row != nil {
 				var id int
 				fmt.Sscanf(row[0], "%d", &id)
 				if id > 0 {
 					return func() tea.Msg {
-						return SwitchScreenMsg{
-							Screen: ScreenRecordDetail,
-							Model:  r.model,
-							ID:     id,
-						}
+						return SwitchScreenMsg{Screen: ScreenRecordDetail, Model: r.model, ID: id}
 					}
 				}
 			}
 		case "r":
-			// 레코드 새로고침
 			r.loading = true
 			r.page = 0
 			return tea.Batch(r.spinner.Tick, r.loadRecords(nil, 0))
-		case "right", "l":
+
+		// 세로 페이지: ←→ (Shift 없이)
+		case "right":
 			return r.nextPage()
-		case "left", "h":
+		case "left":
 			return r.prevPage()
+
+		// 가로 스크롤: Shift+←→ 또는 tab/shift+tab
+		case "shift+right", "tab":
+			r.scrollRight()
+			return nil
+		case "shift+left", "shift+tab":
+			r.scrollLeft()
+			return nil
+
 		default:
 			var cmd tea.Cmd
 			r.table, cmd = r.table.Update(msg)
@@ -154,11 +219,9 @@ func (r *RecordListScreen) Update(msg tea.Msg) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// handleSearchInput은 검색 입력 중 키 입력을 처리한다
 func (r *RecordListScreen) handleSearchInput(msg tea.KeyMsg) tea.Cmd {
 	switch msg.String() {
 	case "enter":
-		// 검색 실행
 		query := r.search.Value()
 		r.searching = false
 		r.search.Blur()
@@ -170,7 +233,6 @@ func (r *RecordListScreen) handleSearchInput(msg tea.KeyMsg) tea.Cmd {
 		}
 		return tea.Batch(r.spinner.Tick, r.loadRecords(domain, 0))
 	case "esc":
-		// 검색 취소
 		r.searching = false
 		r.search.Blur()
 		r.search.SetValue("")
@@ -182,7 +244,6 @@ func (r *RecordListScreen) handleSearchInput(msg tea.KeyMsg) tea.Cmd {
 	}
 }
 
-// nextPage는 다음 페이지로 이동한다
 func (r *RecordListScreen) nextPage() tea.Cmd {
 	pageSize := r.config.UI.PageSize
 	if pageSize == 0 {
@@ -197,7 +258,6 @@ func (r *RecordListScreen) nextPage() tea.Cmd {
 	return nil
 }
 
-// prevPage는 이전 페이지로 이동한다
 func (r *RecordListScreen) prevPage() tea.Cmd {
 	if r.page > 0 {
 		r.page--
@@ -211,39 +271,45 @@ func (r *RecordListScreen) prevPage() tea.Cmd {
 	return nil
 }
 
-// rebuildTable은 현재 레코드와 크기에 맞게 테이블을 재구성한다
+// rebuildTable은 현재 보이는 컬럼만으로 테이블을 재구성한다
 func (r *RecordListScreen) rebuildTable() {
 	if r.width == 0 {
 		return
 	}
 
-	allFields := append([]string{"id"}, r.fields...)
-	colWidth := (r.width - 4) / len(allFields)
-	if colWidth < 8 {
-		colWidth = 8
-	}
-	if colWidth > 30 {
-		colWidth = 30
+	visFields := r.visibleFields()
+	if len(visFields) == 0 {
+		return
 	}
 
-	// 컬럼 정의 생성
-	columns := []table.Column{{Title: "ID", Width: 6}}
-	for _, f := range r.fields {
+	// ID 컬럼(고정) + 보이는 필드 컬럼
+	idWidth := 7
+	remaining := r.width - idWidth - 4
+	colWidth := remaining / len(visFields)
+	if colWidth < 10 {
+		colWidth = 10
+	}
+	if colWidth > 40 {
+		colWidth = 40
+	}
+
+	columns := []table.Column{{Title: "  ID", Width: idWidth}}
+	for _, f := range visFields {
 		columns = append(columns, table.Column{Title: f, Width: colWidth})
 	}
 
-	// 행 데이터 변환
+	// 행 데이터: id(고정) + 보이는 필드만
+	allVisFields := append([]string{"id"}, visFields...)
 	rows := make([]table.Row, len(r.records))
 	for i, rec := range r.records {
-		row := make(table.Row, len(allFields))
-		for j, f := range allFields {
+		row := make(table.Row, len(allVisFields))
+		for j, f := range allVisFields {
 			row[j] = formatFieldValue(rec[f])
 		}
 		rows[i] = row
 	}
 
-	// 테이블 높이 계산 (헤더/푸터 공간 제외)
-	tableHeight := r.height - 3
+	tableHeight := r.height - 1 // 상태바(1줄) 제외, 나머지 전부 테이블
 	if tableHeight < 3 {
 		tableHeight = 3
 	}
@@ -255,34 +321,43 @@ func (r *RecordListScreen) rebuildTable() {
 		table.WithHeight(tableHeight),
 	)
 
-	// 테이블 스타일 설정
 	s := table.DefaultStyles()
 	s.Header = s.Header.
-		BorderStyle(lipgloss.NormalBorder()).
+		BorderStyle(lipgloss.ThickBorder()).
+		BorderForeground(ColorPrimaryDim).
 		BorderBottom(true).
 		Bold(true).
-		Foreground(ColorPrimary)
+		Foreground(ColorAccent).
+		Background(ColorBgLight)
 	s.Selected = s.Selected.
-		Foreground(lipgloss.Color("229")).
-		Background(lipgloss.Color("57")).
+		Foreground(ColorFg).
+		Background(ColorPrimaryDim).
 		Bold(true)
+	s.Cell = s.Cell.
+		Foreground(ColorFgDim)
 	t.SetStyles(s)
 
 	r.table = t
 }
 
-// View는 화면을 렌더링하고 문자열을 반환한다
 func (r *RecordListScreen) View() string {
-	// 로딩 중 스피너 표시
 	if r.loading {
-		return lipgloss.NewStyle().Padding(1, 2).Render(
-			fmt.Sprintf("%s %s 로딩 중...", r.spinner.View(), r.model),
-		)
+		loadingBox := lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(ColorAccent).
+			Padding(1, 4).
+			Foreground(ColorAccent).
+			Render(fmt.Sprintf("%s  %s 데이터를 불러오는 중...", r.spinner.View(), r.model))
+		return lipgloss.NewStyle().
+			Width(r.width).
+			Padding(2, 0).
+			Align(lipgloss.Center).
+			Render(loadingBox)
 	}
 
 	var b strings.Builder
 
-	// 상태 표시줄 (모델명, 레코드 수, 페이지 정보)
+	// ── 상태 바 ──
 	pageSize := r.config.UI.PageSize
 	if pageSize == 0 {
 		pageSize = 20
@@ -291,13 +366,50 @@ func (r *RecordListScreen) View() string {
 	if r.total > 0 {
 		maxPage = (r.total - 1) / pageSize
 	}
-	statusLine := SubtitleStyle.Render(
-		fmt.Sprintf("  %s  │  %d건  │  페이지 %d/%d", r.model, r.total, r.page+1, maxPage+1),
+
+	modelBadge := BadgeStyle.Render(r.model)
+	countInfo := lipgloss.NewStyle().Foreground(ColorSecondary).Bold(true).
+		Render(fmt.Sprintf(" %d건", r.total))
+	pageInfo := lipgloss.NewStyle().Foreground(ColorFgDim).
+		Render(fmt.Sprintf(" ◂ %d/%d ▸", r.page+1, maxPage+1))
+
+	statusLine := lipgloss.JoinHorizontal(lipgloss.Center,
+		"  ", modelBadge, "  ", countInfo, "   ", pageInfo,
 	)
 
-	// 검색 중이면 검색 입력란 표시
+	// 가로 스크롤 인디케이터
+	if r.canScrollH() {
+		visCols := r.visibleColCount()
+		colEnd := r.colOffset + visCols
+		if colEnd > len(r.fields) {
+			colEnd = len(r.fields)
+		}
+
+		// 좌우 화살표 (스크롤 가능 방향만 하이라이트)
+		leftArrow := lipgloss.NewStyle().Foreground(ColorBgHover).Render("◁")
+		rightArrow := lipgloss.NewStyle().Foreground(ColorBgHover).Render("▷")
+		if r.colOffset > 0 {
+			leftArrow = lipgloss.NewStyle().Foreground(ColorSecondary).Bold(true).Render("◀")
+		}
+		if colEnd < len(r.fields) {
+			rightArrow = lipgloss.NewStyle().Foreground(ColorSecondary).Bold(true).Render("▶")
+		}
+
+		colInfo := lipgloss.NewStyle().Foreground(ColorFgDim).
+			Render(fmt.Sprintf(" %s %d-%d / %d 컬럼 %s",
+				leftArrow, r.colOffset+1, colEnd, len(r.fields), rightArrow))
+		statusLine = lipgloss.JoinHorizontal(lipgloss.Center, statusLine, "   ", colInfo)
+	}
+
+	// 검색 바
 	if r.searching {
-		statusLine += "  │  검색: " + r.search.View()
+		searchBox := lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(ColorSecondary).
+			Padding(0, 1).
+			Foreground(ColorFg).
+			Render("🔍 " + r.search.View())
+		statusLine = lipgloss.JoinHorizontal(lipgloss.Center, statusLine, "   ", searchBox)
 	}
 
 	b.WriteString(statusLine + "\n")
@@ -306,10 +418,11 @@ func (r *RecordListScreen) View() string {
 	return b.String()
 }
 
-// formatFieldValue는 필드 값을 표시용 문자열로 변환한다
+// formatFieldValue는 필드 값을 순수 텍스트로 변환한다.
+// 주의: bubbles/table 셀에는 ANSI 스타일 코드를 넣으면 너비 계산이 깨지므로 순수 문자열만 반환한다.
 func formatFieldValue(v interface{}) string {
 	if v == nil || v == false {
-		return ""
+		return "·"
 	}
 	switch val := v.(type) {
 	case bool:
@@ -318,13 +431,15 @@ func formatFieldValue(v interface{}) string {
 		}
 		return "✗"
 	case []interface{}:
-		// many2one 필드: [id, name] 형태
 		if len(val) == 2 {
-			return fmt.Sprintf("%v", val[1])
+			s := fmt.Sprintf("%v", val[1])
+			if len(s) > 30 {
+				return s[:27] + "…"
+			}
+			return s
 		}
 		return fmt.Sprintf("%v", val)
 	case float64:
-		// 정수로 표현 가능한 경우 소수점 제거
 		if val == float64(int(val)) {
 			return fmt.Sprintf("%d", int(val))
 		}
@@ -332,7 +447,7 @@ func formatFieldValue(v interface{}) string {
 	default:
 		s := fmt.Sprintf("%v", val)
 		if len(s) > 30 {
-			return s[:27] + "..."
+			return s[:27] + "…"
 		}
 		return s
 	}

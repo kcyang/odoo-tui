@@ -40,8 +40,10 @@ type App struct {
 	recordList    *RecordListScreen
 	modelPicker   *ModelPickerScreen  // 모델 선택 화면
 	recordDetail  *RecordDetailScreen // 레코드 상세 화면
-	recordEdit    *RecordEditScreen   // 레코드 편집/생성 화면
-	profileSwitch profileSwitch       // 프로필 전환 오버레이 상태
+	// recordEdit *RecordEditScreen  // TODO: 편집/생성 기능 추가 시 활성화
+	profileSwitch profileSwitch // 프로필 전환 오버레이 상태
+	fieldPicker   fieldPicker   // 필드 선택 팝업 상태
+	fieldPrefs    *FieldPrefs   // 모델별 필드 선택 저장
 }
 
 // NewApp은 새 앱 인스턴스를 생성한다
@@ -61,8 +63,9 @@ func NewApp(cfg *config.Config, profile *config.Profile, client *odoo.OdooClient
 		initialModel = "res.partner"
 	}
 	app.model = initialModel
-	app.recordList = NewRecordListScreen(client, cfg, initialModel)
-	app.modelPicker = NewModelPickerScreen() // 모델 선택 화면 초기화
+	app.fieldPrefs = LoadFieldPrefs()
+	app.recordList = NewRecordListScreenWithFields(client, cfg, initialModel, app.fieldPrefs.GetFields(initialModel))
+	app.modelPicker = NewModelPickerScreen()
 
 	return app
 }
@@ -91,15 +94,16 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.recordDetail != nil {
 			a.recordDetail.SetSize(a.width, contentHeight)
 		}
-		if a.recordEdit != nil {
-			a.recordEdit.SetSize(a.width, contentHeight)
-		}
 		return a, nil
 
 	case tea.KeyMsg:
-		// 프로필 전환 오버레이가 활성화된 경우 모든 키 입력을 가로챈다
+		// 프로필 전환 오버레이
 		if a.profileSwitch.active {
 			return a.handleProfileSwitch(msg)
+		}
+		// 필드 선택 팝업
+		if a.fieldPicker.active {
+			return a.handleFieldPicker(msg)
 		}
 		switch msg.String() {
 		case "ctrl+c":
@@ -123,34 +127,17 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				a.screen = ScreenModelPicker
 				return a, nil
 			}
-		case "c":
-			// 새 레코드 생성 화면으로 전환 (레코드 리스트 화면에서만)
+		case "f":
+			// 필드 선택 팝업 열기 (레코드 리스트 화면에서만)
 			if a.screen == ScreenRecordList {
-				a.screen = ScreenRecordEdit
-				a.recordEdit = NewRecordEditScreen(a.client, a.config, a.model, 0, nil)
-				if a.ready {
-					a.recordEdit.SetSize(a.width, a.height-4)
-				}
-				return a, a.recordEdit.Init()
+				return a, a.openFieldPicker()
 			}
-		case "e":
-			// 레코드 편집 화면으로 전환 (레코드 상세 화면에서만)
-			if a.screen == ScreenRecordDetail && a.recordDetail != nil && a.recordDetail.record != nil {
-				a.screen = ScreenRecordEdit
-				a.recordEdit = NewRecordEditScreen(a.client, a.config, a.model, a.recordDetail.recordID, a.recordDetail.record)
-				if a.ready {
-					a.recordEdit.SetSize(a.width, a.height-4)
-				}
-				return a, a.recordEdit.Init()
-			}
+		// TODO: 편집/생성 기능 추가 시 활성화
+		// case "c": 새 레코드 생성
+		// case "e": 레코드 편집
 		case "esc":
 			// 모델 선택 화면 또는 레코드 상세 화면에서 뒤로가기
 			if a.screen == ScreenModelPicker || a.screen == ScreenRecordDetail {
-				a.screen = ScreenRecordList
-				return a, nil
-			}
-			// 편집 화면에서도 뒤로가기
-			if a.screen == ScreenRecordEdit {
 				a.screen = ScreenRecordList
 				return a, nil
 			}
@@ -169,21 +156,25 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.err = nil
 		return a, nil
 
-	case RecordSavedMsg:
-		// 저장 완료 후 레코드 리스트로 돌아가며 리프레시
-		a.screen = ScreenRecordList
-		a.recordList = NewRecordListScreen(a.client, a.config, a.model)
-		if a.ready {
-			a.recordList.SetSize(a.width, a.height-4)
-		}
-		return a, a.recordList.Init()
+	case fieldsLoadedForPickerMsg:
+		// 필드 메타데이터 로드 완료 → 필드 선택 팝업 초기화
+		currentFields := a.recordList.fields
+		a.fieldPicker = initFieldPicker(a.model, currentFields, msg.fieldDefs)
+		return a, nil
+
+	// TODO: 편집/생성 기능 추가 시 활성화
+	// case RecordSavedMsg: 저장 완료 후 리프레시
 
 	case profileSwitchedMsg:
+		// 이전 클라이언트의 연결 정리
+		if a.client != nil {
+			a.client.Close()
+		}
 		// 프로필 전환 완료 후 클라이언트와 프로필 교체, 화면 갱신
 		a.profile = msg.profile
 		a.client = msg.client
 		a.config.ActiveProfile = msg.profile.Name
-		a.recordList = NewRecordListScreen(a.client, a.config, a.model)
+		a.recordList = NewRecordListScreenWithFields(a.client, a.config, a.model, a.fieldPrefs.GetFields(a.model))
 		if a.ready {
 			a.recordList.SetSize(a.width, a.height-4)
 		}
@@ -204,7 +195,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// 모델이 변경되었거나 편집 후 돌아올 때 리프레시
 			if msg.Model != "" && msg.Model != a.model {
 				a.model = msg.Model
-				a.recordList = NewRecordListScreen(a.client, a.config, msg.Model)
+				a.recordList = NewRecordListScreenWithFields(a.client, a.config, msg.Model, a.fieldPrefs.GetFields(msg.Model))
 			}
 			if a.ready {
 				a.recordList.SetSize(a.width, a.height-4)
@@ -228,10 +219,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ScreenRecordDetail:
 		if a.recordDetail != nil {
 			cmd = a.recordDetail.Update(msg)
-		}
-	case ScreenRecordEdit:
-		if a.recordEdit != nil {
-			cmd = a.recordEdit.Update(msg)
 		}
 	}
 
@@ -262,23 +249,22 @@ func (a *App) View() string {
 		if a.recordDetail != nil {
 			content = a.recordDetail.View()
 		}
-	case ScreenRecordEdit:
-		if a.recordEdit != nil {
-			content = a.recordEdit.View()
-		}
 	default:
 		content = "화면 준비 중..."
 	}
 
-	// 에러 배너를 콘텐츠 상단에 표시
+	// 에러 배너 (둥근 테두리 + 아이콘)
 	if a.err != nil {
-		errBanner := ErrorStyle.Width(a.width).Render("⚠ " + a.err.Error())
+		errBanner := ErrorStyle.Width(a.width - 4).Render("  ✗  " + a.err.Error())
 		content = lipgloss.JoinVertical(lipgloss.Left, errBanner, content)
 	}
 
-	// 프로필 전환 오버레이가 활성화된 경우 콘텐츠를 오버레이로 교체
+	// 오버레이 (프로필 전환 또는 필드 선택)
 	if a.profileSwitch.active {
 		content = a.renderProfileOverlay()
+	}
+	if a.fieldPicker.active {
+		content = a.fieldPicker.render(a.width, a.height-4)
 	}
 
 	// 화면별 푸터 렌더링
@@ -288,8 +274,6 @@ func (a *App) View() string {
 		footer = RenderFooter(a.width, []FooterItem{{"enter", "선택"}, {"/", "필터"}, {"esc", "뒤로"}, {"q", "종료"}})
 	case ScreenRecordDetail:
 		footer = RenderFooter(a.width, DetailFooterItems())
-	case ScreenRecordEdit:
-		footer = RenderFooter(a.width, []FooterItem{{"tab", "다음"}, {"ctrl+s", "저장"}, {"esc", "취소"}})
 	default:
 		footer = RenderFooter(a.width, ListFooterItems())
 	}
@@ -348,35 +332,125 @@ func (a *App) switchProfile(name string) tea.Cmd {
 func (a *App) renderProfileOverlay() string {
 	var b strings.Builder
 
-	titleStyle := lipgloss.NewStyle().
-		Foreground(ColorPrimary).
-		Bold(true).
-		Padding(1, 2)
-
-	b.WriteString(titleStyle.Render("프로필 전환 (Ctrl+P)") + "\n\n")
-
-	normalStyle := lipgloss.NewStyle().Padding(0, 4)
-	selectedStyle := lipgloss.NewStyle().
-		Foreground(ColorFg).
-		Background(lipgloss.Color("57")).
-		Bold(true).
-		Padding(0, 4)
-
+	// 프로필 목록 렌더링
 	for i, name := range a.profileSwitch.items {
 		marker := "  "
+		markerStyle := lipgloss.NewStyle().Foreground(ColorBgHover)
 		if name == a.config.ActiveProfile {
 			marker = "● "
+			markerStyle = lipgloss.NewStyle().Foreground(ColorSuccess)
 		}
 
-		style := normalStyle
 		if i == a.profileSwitch.cursor {
-			style = selectedStyle
+			line := lipgloss.NewStyle().
+				Foreground(ColorFg).
+				Background(ColorPrimaryDim).
+				Bold(true).
+				Padding(0, 2).
+				Render(markerStyle.Render(marker) + name)
+			b.WriteString("  " + line + "\n")
+		} else {
+			line := lipgloss.NewStyle().
+				Foreground(ColorFgDim).
+				Padding(0, 2).
+				Render(markerStyle.Render(marker) + name)
+			b.WriteString("  " + line + "\n")
 		}
-
-		b.WriteString(style.Render(marker+name) + "\n")
 	}
 
-	b.WriteString("\n" + FooterDescStyle.Render("  ↑↓: 이동  Enter: 선택  Esc: 취소"))
+	listContent := b.String()
 
-	return b.String()
+	// 전체를 둥근 테두리 박스로 감싸기
+	box := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(ColorAccent).
+		Padding(1, 2).
+		Width(40).
+		Render(
+			lipgloss.NewStyle().Foreground(ColorAccent).Bold(true).Render("◈ 프로필 전환") + "\n" +
+				Divider(36) + "\n" +
+				listContent + "\n" +
+				lipgloss.NewStyle().Foreground(ColorFgDim).Render("  ↑↓ 이동  Enter 선택  Esc 취소"),
+		)
+
+	// 화면 중앙 정렬
+	return lipgloss.NewStyle().
+		Width(a.width).
+		Height(a.height - 6).
+		Align(lipgloss.Center, lipgloss.Center).
+		Render(box)
+}
+
+// ── 필드 선택 팝업 ─────────────────────────────────────
+
+// fieldsLoadedForPickerMsg는 필드 메타데이터 로드 완료 메시지다
+type fieldsLoadedForPickerMsg struct {
+	fieldDefs map[string]odoo.FieldDef
+}
+
+// openFieldPicker는 현재 모델의 필드 메타데이터를 비동기로 로드한다
+func (a *App) openFieldPicker() tea.Cmd {
+	model := a.model
+	client := a.client
+	return func() tea.Msg {
+		fieldDefs, err := client.FieldsGet(model)
+		if err != nil {
+			return ErrorMsg{Err: fmt.Errorf("필드 정보 로드 실패: %w", err)}
+		}
+		return fieldsLoadedForPickerMsg{fieldDefs: fieldDefs}
+	}
+}
+
+// handleFieldPicker는 필드 선택 팝업의 키 입력을 처리한다
+func (a *App) handleFieldPicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	// 커서 이동
+	case "up", "k":
+		if a.fieldPicker.cursor > 0 {
+			a.fieldPicker.cursor--
+		}
+	case "down", "j":
+		if a.fieldPicker.cursor < len(a.fieldPicker.items)-1 {
+			a.fieldPicker.cursor++
+		}
+	case "pgup":
+		a.fieldPicker.pageUp()
+	case "pgdown":
+		a.fieldPicker.pageDown()
+	case "home":
+		a.fieldPicker.cursor = 0
+	case "end":
+		a.fieldPicker.cursor = len(a.fieldPicker.items) - 1
+
+	// 순서 이동 (Ctrl+↑↓ 또는 Shift+↑↓)
+	case "ctrl+up", "shift+up":
+		a.fieldPicker.moveUp()
+	case "ctrl+down", "shift+down":
+		a.fieldPicker.moveDown()
+
+	// 선택 토글
+	case " ":
+		a.fieldPicker.toggle()
+	case "a":
+		a.fieldPicker.selectAll(true)
+	case "n":
+		a.fieldPicker.selectAll(false)
+
+	// 적용
+	case "enter":
+		fields := a.fieldPicker.selectedFields()
+		a.fieldPicker.active = false
+		a.fieldPrefs.SetFields(a.model, fields)
+		a.fieldPrefs.Save()
+		a.recordList = NewRecordListScreenWithFields(a.client, a.config, a.model, fields)
+		if a.ready {
+			a.recordList.SetSize(a.width, a.height-4)
+		}
+		return a, a.recordList.Init()
+
+	// 취소
+	case "esc":
+		a.fieldPicker.active = false
+	}
+	return a, nil
 }

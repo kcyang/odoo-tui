@@ -8,7 +8,7 @@ const (
 	ScreenRecordList
 	ScreenRecordDetail
 	ScreenFilter
-	ScreenRecordEdit
+	// ScreenRecordEdit  // TODO: 편집/생성 기능 추가 시 활성화
 )
 
 // SwitchScreenMsg는 화면 전환 메시지다
@@ -40,8 +40,8 @@ type StatusMsg string
 // ClearErrorMsg - 에러 자동 소거 메시지
 type ClearErrorMsg struct{}
 
-// RecordSavedMsg - 레코드 저장 완료
-type RecordSavedMsg struct {
-	ID    int
-	Model string
-}
+// TODO: 편집/생성 기능 추가 시 활성화
+// type RecordSavedMsg struct {
+// 	ID    int
+// 	Model string
+// }

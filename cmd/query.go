@@ -49,6 +49,8 @@ func runQuery(cmd *cobra.Command, args []string) error {
 	profile := MustGetProfile()
 
 	client := odoo.NewClient(profile.URL, profile.DB)
+	defer client.Close()
+
 	if err := authenticateClient(client, profile); err != nil {
 		return err
 	}
