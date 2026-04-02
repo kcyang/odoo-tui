@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"time"
+
 	"odoo-tui/internal/config"
 	"odoo-tui/internal/odoo"
 
@@ -20,8 +22,9 @@ type App struct {
 	screen      Screen
 	model       string
 	loading     bool
-	recordList  *RecordListScreen
-	modelPicker *ModelPickerScreen // 모델 선택 화면
+	recordList   *RecordListScreen
+	modelPicker  *ModelPickerScreen  // 모델 선택 화면
+	recordDetail *RecordDetailScreen // 레코드 상세 화면
 }
 
 // NewApp은 새 앱 인스턴스를 생성한다
@@ -68,6 +71,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.modelPicker != nil {
 			a.modelPicker.SetSize(a.width, contentHeight)
 		}
+		if a.recordDetail != nil {
+			a.recordDetail.SetSize(a.width, contentHeight)
+		}
 		return a, nil
 
 	case tea.KeyMsg:
@@ -75,7 +81,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+c":
 			return a, tea.Quit
 		case "q":
-			// 리스트 화면 또는 모델 선택 화면에서 q로 종료 허용
+			// 리스트 화면 또는 모델 선택 화면에서 q로 종료 허용 (상세 화면에서는 종료 금지)
 			if a.screen == ScreenRecordList || a.screen == ScreenModelPicker {
 				return a, tea.Quit
 			}
@@ -86,8 +92,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return a, nil
 			}
 		case "esc":
-			// 모델 선택 화면에서 뒤로가기
-			if a.screen == ScreenModelPicker {
+			// 모델 선택 화면 또는 레코드 상세 화면에서 뒤로가기
+			if a.screen == ScreenModelPicker || a.screen == ScreenRecordDetail {
 				a.screen = ScreenRecordList
 				return a, nil
 			}
@@ -96,18 +102,36 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ErrorMsg:
 		a.err = msg.Err
 		a.loading = false
+		// 5초 후 에러 자동 소거
+		return a, tea.Tick(5*time.Second, func(t time.Time) tea.Msg {
+			return ClearErrorMsg{}
+		})
+
+	case ClearErrorMsg:
+		// 에러 배너 자동 소거
+		a.err = nil
 		return a, nil
 
 	case SwitchScreenMsg:
-		// 모델이 변경된 경우 새 RecordListScreen 생성
 		a.screen = msg.Screen
-		if msg.Model != "" && msg.Model != a.model {
-			a.model = msg.Model
-			a.recordList = NewRecordListScreen(a.client, a.config, msg.Model)
+		switch msg.Screen {
+		case ScreenRecordDetail:
+			// 레코드 상세 화면으로 전환
+			a.recordDetail = NewRecordDetailScreen(a.client, a.config, msg.Model, msg.ID)
 			if a.ready {
-				a.recordList.SetSize(a.width, a.height-4)
+				a.recordDetail.SetSize(a.width, a.height-4)
 			}
-			return a, a.recordList.Init()
+			return a, a.recordDetail.Init()
+		case ScreenRecordList:
+			// 모델이 변경된 경우 새 RecordListScreen 생성
+			if msg.Model != "" && msg.Model != a.model {
+				a.model = msg.Model
+				a.recordList = NewRecordListScreen(a.client, a.config, msg.Model)
+				if a.ready {
+					a.recordList.SetSize(a.width, a.height-4)
+				}
+				return a, a.recordList.Init()
+			}
 		}
 		return a, nil
 	}
@@ -122,6 +146,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ScreenModelPicker:
 		if a.modelPicker != nil {
 			cmd = a.modelPicker.Update(msg)
+		}
+	case ScreenRecordDetail:
+		if a.recordDetail != nil {
+			cmd = a.recordDetail.Update(msg)
 		}
 	}
 
@@ -148,6 +176,10 @@ func (a *App) View() string {
 		if a.modelPicker != nil {
 			content = a.modelPicker.View()
 		}
+	case ScreenRecordDetail:
+		if a.recordDetail != nil {
+			content = a.recordDetail.View()
+		}
 	default:
 		content = "화면 준비 중..."
 	}
@@ -163,6 +195,8 @@ func (a *App) View() string {
 	switch a.screen {
 	case ScreenModelPicker:
 		footer = RenderFooter(a.width, []FooterItem{{"enter", "선택"}, {"/", "필터"}, {"esc", "뒤로"}, {"q", "종료"}})
+	case ScreenRecordDetail:
+		footer = RenderFooter(a.width, DetailFooterItems())
 	default:
 		footer = RenderFooter(a.width, ListFooterItems())
 	}

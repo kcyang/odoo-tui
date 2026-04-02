@@ -120,6 +120,21 @@ func (r *RecordListScreen) Update(msg tea.Msg) tea.Cmd {
 			r.searching = true
 			r.search.Focus()
 			return textinput.Blink
+		case "enter":
+			// 선택된 레코드 상세 화면으로 이동
+			if row := r.table.SelectedRow(); row != nil {
+				var id int
+				fmt.Sscanf(row[0], "%d", &id)
+				if id > 0 {
+					return func() tea.Msg {
+						return SwitchScreenMsg{
+							Screen: ScreenRecordDetail,
+							Model:  r.model,
+							ID:     id,
+						}
+					}
+				}
+			}
 		case "r":
 			// 레코드 새로고침
 			r.loading = true

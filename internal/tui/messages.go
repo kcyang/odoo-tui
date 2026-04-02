@@ -36,3 +36,6 @@ func (e ErrorMsg) Error() string { return e.Err.Error() }
 
 // StatusMsg는 상태 표시 메시지다
 type StatusMsg string
+
+// ClearErrorMsg - 에러 자동 소거 메시지
+type ClearErrorMsg struct{}
