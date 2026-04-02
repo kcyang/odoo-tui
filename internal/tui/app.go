@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"fmt"
+	"strings"
 	"time"
 
 	"odoo-tui/internal/config"
@@ -10,22 +12,36 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
+// profileSwitch는 프로필 전환 오버레이 상태를 관리한다
+type profileSwitch struct {
+	active bool
+	items  []string
+	cursor int
+}
+
+// profileSwitchedMsg는 프로필 전환 완료 메시지다
+type profileSwitchedMsg struct {
+	profile *config.Profile
+	client  *odoo.OdooClient
+}
+
 // App은 BubbleTea 루트 모델로, 전체 앱 상태를 관리한다
 type App struct {
-	config      *config.Config
-	profile     *config.Profile
-	client      *odoo.OdooClient
-	width       int
-	height      int
-	ready       bool
-	err         error
-	screen      Screen
-	model       string
-	loading     bool
-	recordList   *RecordListScreen
-	modelPicker  *ModelPickerScreen  // 모델 선택 화면
-	recordDetail *RecordDetailScreen // 레코드 상세 화면
-	recordEdit   *RecordEditScreen   // 레코드 편집/생성 화면
+	config        *config.Config
+	profile       *config.Profile
+	client        *odoo.OdooClient
+	width         int
+	height        int
+	ready         bool
+	err           error
+	screen        Screen
+	model         string
+	loading       bool
+	recordList    *RecordListScreen
+	modelPicker   *ModelPickerScreen  // 모델 선택 화면
+	recordDetail  *RecordDetailScreen // 레코드 상세 화면
+	recordEdit    *RecordEditScreen   // 레코드 편집/생성 화면
+	profileSwitch profileSwitch       // 프로필 전환 오버레이 상태
 }
 
 // NewApp은 새 앱 인스턴스를 생성한다
@@ -81,6 +97,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.KeyMsg:
+		// 프로필 전환 오버레이가 활성화된 경우 모든 키 입력을 가로챈다
+		if a.profileSwitch.active {
+			return a.handleProfileSwitch(msg)
+		}
 		switch msg.String() {
 		case "ctrl+c":
 			return a, tea.Quit
@@ -89,6 +109,14 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if a.screen == ScreenRecordList || a.screen == ScreenModelPicker {
 				return a, tea.Quit
 			}
+		case "ctrl+p":
+			// 프로필 전환 오버레이 표시
+			var items []string
+			for _, p := range a.config.Profiles {
+				items = append(items, p.Name)
+			}
+			a.profileSwitch = profileSwitch{active: true, items: items}
+			return a, nil
 		case "m":
 			// 모델 선택 화면으로 전환 (레코드 리스트 화면에서만)
 			if a.screen == ScreenRecordList {
@@ -148,6 +176,18 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.ready {
 			a.recordList.SetSize(a.width, a.height-4)
 		}
+		return a, a.recordList.Init()
+
+	case profileSwitchedMsg:
+		// 프로필 전환 완료 후 클라이언트와 프로필 교체, 화면 갱신
+		a.profile = msg.profile
+		a.client = msg.client
+		a.config.ActiveProfile = msg.profile.Name
+		a.recordList = NewRecordListScreen(a.client, a.config, a.model)
+		if a.ready {
+			a.recordList.SetSize(a.width, a.height-4)
+		}
+		a.screen = ScreenRecordList
 		return a, a.recordList.Init()
 
 	case SwitchScreenMsg:
@@ -236,6 +276,11 @@ func (a *App) View() string {
 		content = lipgloss.JoinVertical(lipgloss.Left, errBanner, content)
 	}
 
+	// 프로필 전환 오버레이가 활성화된 경우 콘텐츠를 오버레이로 교체
+	if a.profileSwitch.active {
+		content = a.renderProfileOverlay()
+	}
+
 	// 화면별 푸터 렌더링
 	var footer string
 	switch a.screen {
@@ -250,4 +295,88 @@ func (a *App) View() string {
 	}
 
 	return lipgloss.JoinVertical(lipgloss.Left, header, content, footer)
+}
+
+// handleProfileSwitch는 프로필 전환 오버레이의 키 입력을 처리한다
+func (a *App) handleProfileSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "up", "k":
+		if a.profileSwitch.cursor > 0 {
+			a.profileSwitch.cursor--
+		}
+	case "down", "j":
+		if a.profileSwitch.cursor < len(a.profileSwitch.items)-1 {
+			a.profileSwitch.cursor++
+		}
+	case "enter":
+		selectedName := a.profileSwitch.items[a.profileSwitch.cursor]
+		a.profileSwitch.active = false
+		return a, a.switchProfile(selectedName)
+	case "esc", "ctrl+p":
+		// 오버레이 닫기
+		a.profileSwitch.active = false
+	}
+	return a, nil
+}
+
+// switchProfile은 지정한 이름의 프로필로 전환하는 커맨드를 반환한다
+func (a *App) switchProfile(name string) tea.Cmd {
+	return func() tea.Msg {
+		profile, err := a.config.GetProfile(name)
+		if err != nil {
+			return ErrorMsg{Err: err}
+		}
+
+		// 새 클라이언트 생성 및 인증
+		client := odoo.NewClient(profile.URL, profile.DB)
+		var authErr error
+		switch profile.Auth.Method {
+		case "apikey":
+			authErr = client.AuthenticateWithAPIKey(profile.Auth.Login, profile.Auth.APIKey)
+		case "password":
+			authErr = client.Authenticate(profile.Auth.Login, profile.Auth.Password)
+		}
+		if authErr != nil {
+			return ErrorMsg{Err: fmt.Errorf("프로필 '%s' 인증 실패: %w", name, authErr)}
+		}
+
+		return profileSwitchedMsg{profile: profile, client: client}
+	}
+}
+
+// renderProfileOverlay는 프로필 전환 오버레이를 렌더링한다
+func (a *App) renderProfileOverlay() string {
+	var b strings.Builder
+
+	titleStyle := lipgloss.NewStyle().
+		Foreground(ColorPrimary).
+		Bold(true).
+		Padding(1, 2)
+
+	b.WriteString(titleStyle.Render("프로필 전환 (Ctrl+P)") + "\n\n")
+
+	normalStyle := lipgloss.NewStyle().Padding(0, 4)
+	selectedStyle := lipgloss.NewStyle().
+		Foreground(ColorFg).
+		Background(lipgloss.Color("57")).
+		Bold(true).
+		Padding(0, 4)
+
+	for i, name := range a.profileSwitch.items {
+		marker := "  "
+		if name == a.config.ActiveProfile {
+			marker = "● "
+		}
+
+		style := normalStyle
+		if i == a.profileSwitch.cursor {
+			style = selectedStyle
+		}
+
+		b.WriteString(style.Render(marker+name) + "\n")
+	}
+
+	b.WriteString("\n" + FooterDescStyle.Render("  ↑↓: 이동  Enter: 선택  Esc: 취소"))
+
+	return b.String()
 }
