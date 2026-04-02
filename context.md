@@ -42,11 +42,51 @@ Odoo Terminal UI - 터미널에서 Odoo를 조작하는 TUI 도구
   - 오류 처리: 알 수 없는 경로, 빈 경로, 잘못된 URL
   - 모든 테스트 통과
 
+### Task 6: Config 패키지 ✓
+- `internal/config/profile.go` - 타입 정의:
+  - Profile: Odoo 서버 연결 정보 (이름, URL, DB, 인증)
+  - AuthConfig: apikey/password 인증 방식 지원
+  - UIConfig: 테마, 페이지 크기, 날짜 형식
+- `internal/config/config.go` - 설정 관리:
+  - Config 구조: 프로필 목록, 활성 프로필, UI 설정 통합
+  - LoadFromFile(): YAML 읽기 + 기본값 자동 적용
+  - GetActiveProfile()/GetProfile(): 프로필 조회
+  - DefaultConfigPath(): ~/.config/odoo-tui/config.yaml
+- `internal/config/config_test.go` - 4개 테스트 통과:
+  - YAML 파일 로드, 프로필 조회, 에러 처리, 기본값 적용
+
+### Task 7: Cobra Root Command + 플래그 통합 ✓
+- `cmd/root.go` 전체 교체:
+  - PersistentPreRunE: 설정 자동 로드 (help/completion 제외)
+  - --config, --profile 전역 플래그 추가
+  - loadConfig(): 설정 파일 검증 및 로드
+  - GetConfig(), MustGetProfile(): 설정 접근 함수
+  - 빌드 및 --help 검증 완료
+
+### Task 8: Query 서브커맨드 및 출력 포맷터 ✓
+- `cmd/query.go` - Query 서브커맨드:
+  - 플래그: --model(필수), --fields, --domain, --limit, --offset, --order, --output
+  - 세 가지 출력 형식: table(기본), json, csv(미구현)
+  - 기본 필드 자동 적용, 커스텀 필드 쉼표 구분 지원
+  - JSON 도메인 파싱 지원
+  - authenticateClient(): 인증 방식별 처리 (apikey, password)
+- `internal/output/json.go` - JSON 포맷팅:
+  - WriteJSON(): 레코드 배열 → JSON 출력 (들여쓰기)
+- `internal/output/table.go` - 테이블 포맷팅:
+  - WriteTable(): 레코드 배열 → 터미널 테이블
+  - formatValue(): 값 서식 (bool→✓/✗, float→정수/소수, 길이제한 40)
+  - 자동 컬럼 너비 계산, 헤더 및 구분선
+- 빌드 및 query --help 검증 완료
+
 ## 다음 작업
-- Task 2: Odoo JSON-RPC 타입 및 요청 빌더 (마무리)
-- Task 3: Odoo HTTP 클라이언트 + 인증
-- Task 4-10: 각 기능별 구현
+- Task 9: 기본 TUI 앱 셸
+- Task 10: 레코드 리스트 화면
+
+## 주요 의존성
+- github.com/spf13/cobra v1.10.2 - CLI 프레임워크
+- gopkg.in/yaml.v3 v3.0.1 - YAML 파싱
 
 ## 주의사항
 - 모든 주석은 한글로 작성
 - 코드의 효율성 관점에서 영문 사용 가능
+- 설정 파일 경로: ~/.config/odoo-tui/config.yaml
