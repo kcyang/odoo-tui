@@ -25,6 +25,7 @@ type App struct {
 	recordList   *RecordListScreen
 	modelPicker  *ModelPickerScreen  // 모델 선택 화면
 	recordDetail *RecordDetailScreen // 레코드 상세 화면
+	recordEdit   *RecordEditScreen   // 레코드 편집/생성 화면
 }
 
 // NewApp은 새 앱 인스턴스를 생성한다
@@ -74,6 +75,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.recordDetail != nil {
 			a.recordDetail.SetSize(a.width, contentHeight)
 		}
+		if a.recordEdit != nil {
+			a.recordEdit.SetSize(a.width, contentHeight)
+		}
 		return a, nil
 
 	case tea.KeyMsg:
@@ -91,9 +95,34 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				a.screen = ScreenModelPicker
 				return a, nil
 			}
+		case "c":
+			// 새 레코드 생성 화면으로 전환 (레코드 리스트 화면에서만)
+			if a.screen == ScreenRecordList {
+				a.screen = ScreenRecordEdit
+				a.recordEdit = NewRecordEditScreen(a.client, a.config, a.model, 0, nil)
+				if a.ready {
+					a.recordEdit.SetSize(a.width, a.height-4)
+				}
+				return a, a.recordEdit.Init()
+			}
+		case "e":
+			// 레코드 편집 화면으로 전환 (레코드 상세 화면에서만)
+			if a.screen == ScreenRecordDetail && a.recordDetail != nil && a.recordDetail.record != nil {
+				a.screen = ScreenRecordEdit
+				a.recordEdit = NewRecordEditScreen(a.client, a.config, a.model, a.recordDetail.recordID, a.recordDetail.record)
+				if a.ready {
+					a.recordEdit.SetSize(a.width, a.height-4)
+				}
+				return a, a.recordEdit.Init()
+			}
 		case "esc":
 			// 모델 선택 화면 또는 레코드 상세 화면에서 뒤로가기
 			if a.screen == ScreenModelPicker || a.screen == ScreenRecordDetail {
+				a.screen = ScreenRecordList
+				return a, nil
+			}
+			// 편집 화면에서도 뒤로가기
+			if a.screen == ScreenRecordEdit {
 				a.screen = ScreenRecordList
 				return a, nil
 			}
@@ -112,6 +141,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.err = nil
 		return a, nil
 
+	case RecordSavedMsg:
+		// 저장 완료 후 레코드 리스트로 돌아가며 리프레시
+		a.screen = ScreenRecordList
+		a.recordList = NewRecordListScreen(a.client, a.config, a.model)
+		if a.ready {
+			a.recordList.SetSize(a.width, a.height-4)
+		}
+		return a, a.recordList.Init()
+
 	case SwitchScreenMsg:
 		a.screen = msg.Screen
 		switch msg.Screen {
@@ -123,15 +161,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return a, a.recordDetail.Init()
 		case ScreenRecordList:
-			// 모델이 변경된 경우 새 RecordListScreen 생성
+			// 모델이 변경되었거나 편집 후 돌아올 때 리프레시
 			if msg.Model != "" && msg.Model != a.model {
 				a.model = msg.Model
 				a.recordList = NewRecordListScreen(a.client, a.config, msg.Model)
-				if a.ready {
-					a.recordList.SetSize(a.width, a.height-4)
-				}
-				return a, a.recordList.Init()
 			}
+			if a.ready {
+				a.recordList.SetSize(a.width, a.height-4)
+			}
+			return a, a.recordList.Init()
 		}
 		return a, nil
 	}
@@ -150,6 +188,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ScreenRecordDetail:
 		if a.recordDetail != nil {
 			cmd = a.recordDetail.Update(msg)
+		}
+	case ScreenRecordEdit:
+		if a.recordEdit != nil {
+			cmd = a.recordEdit.Update(msg)
 		}
 	}
 
@@ -180,6 +222,10 @@ func (a *App) View() string {
 		if a.recordDetail != nil {
 			content = a.recordDetail.View()
 		}
+	case ScreenRecordEdit:
+		if a.recordEdit != nil {
+			content = a.recordEdit.View()
+		}
 	default:
 		content = "화면 준비 중..."
 	}
@@ -197,6 +243,8 @@ func (a *App) View() string {
 		footer = RenderFooter(a.width, []FooterItem{{"enter", "선택"}, {"/", "필터"}, {"esc", "뒤로"}, {"q", "종료"}})
 	case ScreenRecordDetail:
 		footer = RenderFooter(a.width, DetailFooterItems())
+	case ScreenRecordEdit:
+		footer = RenderFooter(a.width, []FooterItem{{"tab", "다음"}, {"ctrl+s", "저장"}, {"esc", "취소"}})
 	default:
 		footer = RenderFooter(a.width, ListFooterItems())
 	}

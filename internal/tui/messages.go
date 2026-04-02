@@ -39,3 +39,9 @@ type StatusMsg string
 
 // ClearErrorMsg - 에러 자동 소거 메시지
 type ClearErrorMsg struct{}
+
+// RecordSavedMsg - 레코드 저장 완료
+type RecordSavedMsg struct {
+	ID    int
+	Model string
+}
