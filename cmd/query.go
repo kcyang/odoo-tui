@@ -78,7 +78,7 @@ func runQuery(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(os.Stderr, "%s: %d건 (전체 %d건)\n\n", queryModel, len(records), total)
 		output.WriteTable(os.Stdout, records, fields)
 	case "csv":
-		return fmt.Errorf("CSV 출력은 아직 구현되지 않았습니다")
+		return output.WriteCSV(os.Stdout, records, fields)
 	default:
 		return fmt.Errorf("알 수 없는 출력 형식: %q", queryOutput)
 	}
