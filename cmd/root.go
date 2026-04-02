@@ -49,9 +49,16 @@ func loadConfig() error {
 		path = config.DefaultConfigPath()
 	}
 
-	// 설정 파일 존재 여부 확인
+	// 설정 파일이 없으면 대화형 wizard 실행
 	if !config.Exists(path) {
-		return fmt.Errorf("설정 파일이 없습니다: %s\n먼저 설정 파일을 생성해주세요.", path)
+		fmt.Println("설정 파일이 없습니다. 초기 설정을 시작합니다...")
+		cfg, err := config.RunWizard(path)
+		if err != nil {
+			return err
+		}
+		appConfig = cfg
+		fmt.Printf("설정이 저장되었습니다: %s\n", path)
+		return nil
 	}
 
 	// YAML에서 설정 로드
